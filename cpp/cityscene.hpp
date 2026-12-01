@@ -70,7 +70,7 @@ inline uint32_t areaColor(int k) {
 }
 
 // A: 上から見た地図。route / goal は大きい表示のときだけ（VLA の入力には描かない）
-struct MapOpts { const std::vector<Leg>* route = nullptr; V2 goal{0, 0}; bool hasGoal = false; bool robot = false; float robotH = 0; };
+struct MapOpts { const std::vector<V2>* trail = nullptr; const std::vector<Leg>* route = nullptr; V2 goal{0, 0}; bool hasGoal = false; bool robot = false; float robotH = 0; };
 inline void drawMapA(Raster& R, const City& c, V2 center, float heading, float pixPerM, float ax, float ay, const MapOpts& o = {}) {
   Map2D M; M.setup(R, center, heading, pixPerM, ax, ay);
   std::fill(R.px.begin(), R.px.end(), rgb(0xebe7de));
@@ -97,6 +97,7 @@ inline void drawMapA(Raster& R, const City& c, V2 center, float heading, float p
       if (M.visible(e.at(e.len * 0.5f), e.len * 0.5f + 20)) M.thick(e.pts, std::max(1.6f, 4.f / pixPerM), rgb(0x2f7cf6));
     }
   }
+  if (o.trail && o.trail->size() > 1) M.thick(*o.trail, std::max(1.0f, 3.f / pixPerM), rgb(0xff8a1e));
   if (o.hasGoal) { M.disc(o.goal, 3.2f, rgb(0xffffff)); M.disc(o.goal, 2.4f, rgb(0xd8312a)); }
   if (o.robot) {
     V2 f = {std::cos(o.robotH), std::sin(o.robotH)}, lf = leftOf(f);

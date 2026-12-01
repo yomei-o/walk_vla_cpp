@@ -63,7 +63,7 @@
       <button class="go" type="submit">指示する</button>
     </form>
     <div class="chips" id="chips"></div>
-    <div class="note">「次の角を右」は、右に曲がれる最初の角で曲がり、曲がり終えたら「まっすぐ」に戻ります。点線の候補は学習で使わない言い回しです。</div>
+    <div class="note">「次の角を右」は、右に曲がれる最初の角で 1 回だけ曲がり、曲がり終えたら自動で「まっすぐ」に戻ります（入力欄も書き換わります）。オレンジの線は通った跡です。点線の候補は学習で使わない言い回しです。</div>
   </section>
   <aside>
     <div class="panel">
@@ -133,7 +133,7 @@ createWalk().then(M => {
   addEventListener("keydown", e => { if (document.activeElement === $("cmd")) return; if (km[e.code]) { keys |= km[e.code]; M._vd_set_keys(keys); e.preventDefault(); } });
   addEventListener("keyup", e => { if (km[e.code]) { keys &= ~km[e.code]; M._vd_set_keys(keys); } });
   // シミュレーションは 10 Hz（×速さ）、描画は画面の更新ごと
-  let acc = 0, last = performance.now();
+  let acc = 0, last = performance.now(), lastText = "", msg = "", msgUntil = 0;
   function frame(now) {
     acc += Math.min(0.25, (now - last) / 1000) * 10 * speed; last = now;
     const n = Math.min(40, Math.floor(acc)); acc -= n;
@@ -144,7 +144,11 @@ createWalk().then(M => {
     id.data.set(M.HEAPU8.subarray(M._vd_inset(), M._vd_inset() + iw * ih * 4)); ictx.putImageData(id, 0, 0);
     const s = JSON.parse(str(M._vd_state()));
     $("hudCmd").textContent = "「" + s.text + "」";
-    $("hudSub").textContent = s.cmdName + (s.goal ? `　目的地まで ${s.dist} m` : (s.status ? "　" + s.status : "")) + `　${(s.v * 3.6).toFixed(1)} km/h`;
+    // 経路計画や「曲がったらまっすぐ」で指示が変わったら、入力欄もそろえる
+    if (s.text !== lastText) { if (document.activeElement !== $("cmd")) $("cmd").value = s.text; lastText = s.text; }
+    if (s.status && s.status !== msg) { msg = s.status; msgUntil = now + 3000; }
+    const m = now < msgUntil ? "　" + msg : (s.status ? "" : (msg = "", ""));
+    $("hudSub").textContent = s.cmdName + (s.goal ? `　目的地まで ${s.dist} m` : "") + m + `　${(s.v * 3.6).toFixed(1)} km/h`;
     requestAnimationFrame(frame);
   }
   requestAnimationFrame(frame);

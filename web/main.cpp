@@ -28,6 +28,9 @@ bool goalMode = false;
 std::string text = "まっすぐ進んで", status;
 float chaseYaw = 0, replan = 0, mapPpm = 2.5f, lastV = 0, lastW = 0, doneTimer = 0;
 std::string jsonBuf;
+std::vector<V2> trail;  // 通った跡（A に描く）
+float statusT = 0;
+void say(const std::string& m) { status = m; statusT = 4; }
 const float DT = 0.1f;
 
 // 指示文 → 指示（VLA の重みがなければ、学習用の言い回しの中で文字 n-gram が一番重なるもの）
@@ -53,7 +56,7 @@ void placeStart() {
   const Edge& E = city.edge[e];
   V2 p = E.at(s), tg = E.tangent(s);
   robot = Robot{}; robot.x = p.x; robot.z = p.z; robot.h = std::atan2(tg.z, tg.x);
-  expert = Expert{}; setCmd(C_STOP); chaseYaw = robot.h;
+  expert = Expert{}; setCmd(C_STOP); chaseYaw = robot.h; trail.clear(); text = cmdPhrase(C_STOP);
   goalMode = false; planner = Planner{};
 }
 }  // namespace
@@ -121,12 +124,16 @@ EMSCRIPTEN_KEEPALIVE void vd_step(int n) {
         int want = planner.command(city, expert.plan[0], expert.s, robot);
         if (want != cmd) { setCmd(want); text = cmdPhrase(want); }
       }
-      if (planner.arrived && robot.v < 0.05f) { goalMode = false; status = "到着しました"; }
+      if (planner.arrived && robot.v < 0.05f) { goalMode = false; say("到着しました"); }
     } else if ((cmd == C_RIGHT || cmd == C_LEFT) && expert.turned) {
-      setCmd(C_STRAIGHT); text = cmdPhrase(C_STRAIGHT); status = "曲がりました。まっすぐ進みます";
+      say(cmd == C_RIGHT ? "右に曲がりました → まっすぐに戻します" : "左に曲がりました → まっすぐに戻します");
+      setCmd(C_STRAIGHT); text = cmdPhrase(C_STRAIGHT);
     } else if (cmd == C_UTURN && expert.uturnDone()) {
+      say("向きを変えました → まっすぐに戻します");
       setCmd(C_STRAIGHT); text = cmdPhrase(C_STRAIGHT);
     }
+    if (statusT > 0 && (statusT -= DT) <= 0) status.clear();
+    if (trail.empty() || len(trail.back() - robot.pos()) > 1.0f) { trail.push_back(robot.pos()); if (trail.size() > 1500) trail.erase(trail.begin(), trail.begin() + 300); }
     float ev, ew; expert.act(city, robot, ev, ew);
     float v = ev, w = ew;
     if (driver == 0) {
@@ -146,7 +153,7 @@ EMSCRIPTEN_KEEPALIVE void vd_step(int n) {
 }
 EMSCRIPTEN_KEEPALIVE void vd_render() {
   if (view == 0) {
-    MapOpts o; o.robot = true; o.robotH = robot.h;
+    MapOpts o; o.robot = true; o.robotH = robot.h; o.trail = &trail;
     if (goalMode) { o.route = &planner.route; o.goal = planner.goalPos; o.hasGoal = true; }
     drawMapA(screen, city, robot.pos(), robot.h, mapPpm, screen.W * 0.5f, screen.H * 0.72f, o);
     eyes.captureA(city, robot, inA.data());
