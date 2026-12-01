@@ -235,7 +235,8 @@ int main(int argc, char** argv) {
           if (offRoad(city, rb)) { failed = true; off++; break; }
           if (k == C_RIGHT || k == C_LEFT) { if (ex.turned) { success = true; break; } }
           if (k == C_UTURN && ex.uturnDone()) {
-            // 向きが変わったあと 5 m 戻れたら成功
+            // 向きが変わったら（ブラウザ版と同じく）指示を「まっすぐ」に切り替え、5 m 戻れたら成功
+            if (c != C_STRAIGHT) { c = C_STRAIGHT; if (!expert) P.setText(cmdPhrase(C_STRAIGHT)); }
             straightDist += rb.v * dt; if (straightDist > 5) { success = true; break; }
           }
           if (k == C_STRAIGHT) straightDist += rb.v * dt;

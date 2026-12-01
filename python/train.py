@@ -1,0 +1,129 @@
+"""train.py — 歩くロボットの VLA（画像＋指示文 → 速度・角速度）の学習と書き出し。cpp/policy.hpp と同じ形。
+  python train.py out.bin texts.tsv H W data_prefix... [--epochs N] [--init old.bin]
+  python train.py parity policy.bin texts.tsv data_prefix n     C++ の walk_tool infer と比べる用
+データ: prefix.img（H x W x RGB の uint8 を並べたもの）と prefix.meta（float32 x 6: 速度, 正解の速度, 正解の角速度, 指示, 文の番号, 実際の角速度）
+"""
+import sys, struct, time, argparse, numpy as np, torch, torch.nn as nn, torch.nn.functional as F
+
+VOCAB, EMB, TXT, HID, HID2, NC = 2048, 32, 64, 128, 64, 5
+V_SCALE, W_SCALE = 2.0, 1.5
+
+class WalkPolicy(nn.Module):
+    def __init__(s, H, W):
+        super().__init__()
+        s.H, s.W = H, W
+        s.c1 = nn.Conv2d(3, 24, 5, 2, 2); s.c2 = nn.Conv2d(24, 32, 3, 2, 1)
+        s.c3 = nn.Conv2d(32, 48, 3, 2, 1); s.c4 = nn.Conv2d(48, 64, 3, 1, 1)
+        s.fc1 = nn.Linear(64 * (H // 8) * (W // 8), HID)
+        s.emb = nn.Parameter(torch.randn(VOCAB, EMB) * 0.3)
+        s.t1 = nn.Linear(EMB, TXT); s.gam = nn.Linear(TXT, HID); s.bet = nn.Linear(TXT, HID); s.cls = nn.Linear(TXT, NC)
+        s.fc2 = nn.Linear(HID + 1, HID2); s.out = nn.Linear(HID2, 2)
+        for m in (s.gam, s.bet): nn.init.zeros_(m.weight); nn.init.zeros_(m.bias)
+    def text(s, tok, mask):
+        e = (s.emb[tok] * mask[..., None]).sum(1) / mask.sum(1, keepdim=True)
+        t = F.relu(s.t1(e))
+        return s.gam(t), s.bet(t), s.cls(t)
+    def forward(s, img, speed, g, b):
+        x = F.relu(s.c1(img)); x = F.relu(s.c2(x)); x = F.relu(s.c3(x)); x = F.relu(s.c4(x))
+        h = F.relu(s.fc1(x.flatten(1)))
+        h = h * (1 + g) + b
+        h = torch.cat([h, speed[:, None] / V_SCALE], 1)
+        return s.out(F.relu(s.fc2(h)))
+    def tensors(s):
+        out = []
+        for c in (s.c1, s.c2, s.c3, s.c4): out += [c.weight, c.bias]
+        out += [s.fc1.weight, s.fc1.bias, s.emb]
+        for l in (s.t1, s.gam, s.bet, s.cls, s.fc2, s.out): out += [l.weight, l.bias]
+        return out
+
+def save(m, path):
+    a = np.concatenate([t.detach().cpu().float().numpy().ravel() for t in m.tensors()]).astype("<f4")
+    with open(path, "wb") as f: f.write(b"VLAW" + struct.pack("<IIII", 1, m.H, m.W, a.size) + a.tobytes())
+
+def header(path):
+    d = open(path, "rb").read(20); assert d[:4] == b"VLAW"
+    return struct.unpack("<IIII", d[4:20])
+
+def load(path):
+    _, H, W, n = header(path)
+    m = WalkPolicy(H, W)
+    a = np.frombuffer(open(path, "rb").read()[20:20 + 4 * n], "<f4"); o = 0
+    with torch.no_grad():
+        for t in m.tensors(): k = t.numel(); t.copy_(torch.from_numpy(a[o:o + k].copy()).view_as(t)); o += k
+    assert o == n
+    return m
+
+def load_texts(path):
+    rows = [l.rstrip("\n").split("\t") for l in open(path, encoding="utf-8") if l.strip()]
+    cmd = np.array([int(r[0]) for r in rows]); split = np.array([int(r[1]) for r in rows])
+    ids = [[int(x) for x in r[3].split()] for r in rows]; L = max(map(len, ids))
+    tok = np.zeros((len(ids), L), np.int64); mask = np.zeros((len(ids), L), np.float32)
+    for i, v in enumerate(ids): tok[i, :len(v)] = v; mask[i, :len(v)] = 1
+    return cmd, split, torch.from_numpy(tok), torch.from_numpy(mask)
+
+def load_data(prefixes, H, W):
+    prefixes = list(dict.fromkeys(p[:-5] if p.endswith(".meta") else p[:-4] if p.endswith(".img") else p for p in prefixes))
+    imgs, metas = [], []
+    for p in prefixes:
+        m = np.fromfile(p + ".meta", "<f4").reshape(-1, 6)
+        imgs.append(np.fromfile(p + ".img", np.uint8).reshape(-1, H, W, 3)[:len(m)]); metas.append(m)
+    return np.concatenate(imgs), np.concatenate(metas)
+
+def to_img(u8): return u8.permute(0, 3, 1, 2).float() / 255 - 0.5
+
+def main():
+    if sys.argv[1] == "parity":
+        pol, tex, pre, n = sys.argv[2:6]
+        m = load(pol); _, _, tok, mask = load_texts(tex)
+        img, meta = load_data([pre], m.H, m.W); n = int(n)
+        with torch.no_grad():
+            ti = torch.from_numpy(meta[:n, 4].astype(np.int64))
+            g, b, _ = m.text(tok[ti], mask[ti])
+            o = m(to_img(torch.from_numpy(img[:n])), torch.from_numpy(meta[:n, 0]), g, b)
+        for r in o.numpy(): print("%.6f %.6f" % (r[0] * V_SCALE, r[1] * W_SCALE))
+        return
+    ap = argparse.ArgumentParser()
+    ap.add_argument("out"); ap.add_argument("texts"); ap.add_argument("H", type=int); ap.add_argument("W", type=int); ap.add_argument("data", nargs="+")
+    ap.add_argument("--epochs", type=int, default=12); ap.add_argument("--init"); ap.add_argument("--lr", type=float, default=2e-3)
+    ap.add_argument("--bs", type=int, default=512)
+    a = ap.parse_args()
+    torch.manual_seed(0); np.random.seed(0)
+    dev = "cuda" if torch.cuda.is_available() else "cpu"
+    cmd, split, tok, mask = load_texts(a.texts); tok, mask = tok.to(dev), mask.to(dev)
+    img, meta = load_data(a.data, a.H, a.W)
+    N = len(meta); print("samples", N, "device", dev, flush=True)
+    img_t = torch.from_numpy(img).to(dev); meta_t = torch.from_numpy(meta).to(dev)
+    m = load(a.init) if a.init else WalkPolicy(a.H, a.W)
+    assert (m.H, m.W) == (a.H, a.W)
+    m.to(dev)
+    opt = torch.optim.AdamW(m.parameters(), lr=a.lr, weight_decay=1e-4)
+    steps = a.epochs * (N // a.bs); sched = torch.optim.lr_scheduler.OneCycleLR(opt, a.lr, total_steps=steps, pct_start=0.1)
+    train_txt = np.where(split == 0)[0]
+    by = [train_txt[cmd[train_txt] == k] for k in range(NC)]
+    K = max(map(len, by)); table = torch.tensor(np.stack([np.resize(v, K) for v in by]), device=dev)
+    t0 = time.time()
+    for ep in range(a.epochs):
+        perm = torch.randperm(N, device=dev); tot = torch.zeros(3, device=dev); nb = 0
+        for i in range(0, N - a.bs + 1, a.bs):
+            idx = perm[i:i + a.bs]; mb = meta_t[idx]; B = len(idx)
+            x = to_img(img_t[idx])
+            x = x * (1 + 0.1 * torch.randn(B, 1, 1, 1, device=dev)) + 0.04 * torch.randn(B, 3, 1, 1, device=dev)
+            c = mb[:, 3].long()
+            ti = table[c, torch.randint(0, K, (B,), device=dev)]
+            mk = mask[ti] * (torch.rand(mask[ti].shape, device=dev) > 0.2).float()
+            mk[:, 0] = torch.maximum(mk[:, 0], (mk.sum(1) == 0).float())
+            g, b, logit = m.text(tok[ti], mk)
+            o = m(x, mb[:, 0], g, b)
+            lv = F.smooth_l1_loss(o[:, 0], mb[:, 1] / V_SCALE, beta=0.05)
+            lw = F.smooth_l1_loss(o[:, 1], mb[:, 2] / W_SCALE, beta=0.05) * 3
+            lc = F.cross_entropy(logit, c)
+            loss = lv + lw + 0.1 * lc
+            opt.zero_grad(); loss.backward(); opt.step(); sched.step()
+            tot += torch.stack([lv.detach(), lw.detach(), lc.detach()]); nb += 1
+        tot = (tot / nb).tolist()
+        print("epoch %d  v %.4f  w %.4f  cls %.4f  (%.0f s)" % (ep, tot[0], tot[1], tot[2], time.time() - t0), flush=True)
+        m.cpu(); save(m, a.out); m.to(dev)
+    print("saved", a.out)
+
+if __name__ == "__main__":
+    main()
