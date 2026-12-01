@@ -1,0 +1,11 @@
+build/
+out/
+dl/
+data/*.img
+data/*.meta
+data/partial.txt
+__pycache__/
+*.pyc
+model/p*.bin
+!model/policy_A.bin
+!model/policy_B.bin
