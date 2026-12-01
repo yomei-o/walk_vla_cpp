@@ -69,12 +69,12 @@
     <div class="panel">
       <h2>表示</h2>
       <div class="seg" id="views"><button data-v="0" class="on">A 地図</button><button data-v="1">B 後ろから</button><button data-v="2">B 目線</button></div>
-      <div class="row" id="zoomrow"><span style="color:var(--dim);font-size:13px">地図の拡大</span><button id="zin">＋</button><button id="zout">－</button></div>
+      <div class="row" id="zoomrow"><span id="zoomlabel" style="color:var(--dim);font-size:13px">地図の拡大</span><button id="zin">＋</button><button id="zout">－</button></div>
     </div>
     <div class="panel">
       <h2>目的地へ（経路計画が指示を出す）</h2>
       <select id="poi"><option value="">目的地を選ぶ…</option></select>
-      <div class="note">A の地図をクリックしても、そこが目的地になります。経路計画が道順を「次の角を右」のような指示に分け、ロボットはその指示だけで歩きます。</div>
+      <div class="note">地図（B のときは右下のミニマップ）をクリックしても、そこが目的地になります。経路計画が道順を「次の角を右」のような指示に分け、ロボットはその指示だけで歩きます。</div>
     </div>
     <div class="panel">
       <h2>歩かせるのは</h2>
@@ -108,7 +108,7 @@ createWalk().then(M => {
   let view = 0, speed = 1;
   const seg = (id, attr, f) => $(id).onclick = e => { const v = e.target.dataset[attr]; if (v === undefined || e.target.disabled) return;
     for (const b of $(id).children) b.classList.toggle("on", b === e.target); f(+v); };
-  seg("views", "v", v => { view = v; M._vd_set_view(v); $("zoomrow").style.display = v === 0 ? "" : "none";
+  seg("views", "v", v => { view = v; M._vd_set_view(v); $("zoomlabel").textContent = v === 0 ? "地図の拡大" : "ミニマップの拡大";
     const c = $("inset"); if (v === 0) { c.width = 64; c.height = 64; c.style.width = "128px"; c.style.height = "128px"; } else { c.width = 128; c.height = 64; c.style.width = "256px"; c.style.height = "128px"; } });
   seg("drivers", "d", d => M._vd_set_driver(d));
   seg("speeds", "s", s => speed = s);

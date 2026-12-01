@@ -28,7 +28,10 @@ bool goalMode = false;
 std::string text = "まっすぐ進んで", status;
 float chaseYaw = 0, replan = 0, mapPpm = 2.5f, lastV = 0, lastW = 0, doneTimer = 0;
 std::string jsonBuf;
-std::vector<V2> trail;  // 通った跡（A に描く）
+std::vector<V2> trail;  // 通った跡（地図に描く）
+// B のときに右下に重ねるミニマップ（ロボットの向きが上）
+constexpr int MINI = 190; int MINI_X = 0, MINI_Y = 0; float miniPpm = 1.3f;
+Raster mini;
 float statusT = 0;
 void say(const std::string& m) { status = m; statusT = 4; }
 const float DT = 0.1f;
@@ -83,7 +86,9 @@ EMSCRIPTEN_KEEPALIVE int vd_set_text(const char* t) {
 EMSCRIPTEN_KEEPALIVE void vd_set_driver(int d) { driver = (d == 0 && !(hasA || hasB)) ? 1 : d; }
 EMSCRIPTEN_KEEPALIVE void vd_set_view(int v) { view = v; }
 EMSCRIPTEN_KEEPALIVE void vd_set_keys(int k) { keys = k; }
-EMSCRIPTEN_KEEPALIVE void vd_zoom(float f) { mapPpm = std::clamp(mapPpm * f, 0.4f, 8.f); }
+EMSCRIPTEN_KEEPALIVE void vd_zoom(float f) {
+  if (view == 0) mapPpm = std::clamp(mapPpm * f, 0.4f, 8.f); else miniPpm = std::clamp(miniPpm * f, 0.3f, 5.f);
+}
 EMSCRIPTEN_KEEPALIVE void vd_reset() { placeStart(); }
 EMSCRIPTEN_KEEPALIVE void vd_set_goal_xy(float x, float z) {
   planner.setGoal(city, {x, z}); goalMode = true; replan = 0; setCmd(C_STRAIGHT);
@@ -93,11 +98,16 @@ EMSCRIPTEN_KEEPALIVE void vd_set_goal_poi(int i) {
   vd_set_goal_xy(city.poi[i].p.x, city.poi[i].p.z);
 }
 // A の画面をクリック → そこを目的地に
+// B のときは右下のミニマップの中だけ
 EMSCRIPTEN_KEEPALIVE void vd_click(float sx, float sy) {
-  if (view != 0) return;
+  float ax, ay, ppm;
+  if (view == 0) { ax = screen.W * 0.5f; ay = screen.H * 0.72f; ppm = mapPpm; }
+  else {
+    if (sx < MINI_X || sy < MINI_Y || sx >= MINI_X + MINI || sy >= MINI_Y + MINI) return;
+    sx -= MINI_X; sy -= MINI_Y; ax = MINI * 0.5f; ay = MINI * 0.68f; ppm = miniPpm;
+  }
   V2 f = robot.fwd(), l = leftOf(f);
-  float dl = (screen.W * 0.5f - sx) / mapPpm, df = (screen.H * 0.72f - sy) / mapPpm;
-  V2 p = robot.pos() + l * dl + f * df;
+  V2 p = robot.pos() + l * ((ax - sx) / ppm) + f * ((ay - sy) / ppm);
   vd_set_goal_xy(p.x, p.z);
 }
 // 名前のある目印の一覧（JSON）
@@ -117,8 +127,8 @@ EMSCRIPTEN_KEEPALIVE const char* vd_poi_json() {
 EMSCRIPTEN_KEEPALIVE void vd_step(int n) {
   for (int k = 0; k < n; k++) {
     if (goalMode) {
-      if ((cmd == C_RIGHT || cmd == C_LEFT) && expert.turned) { setCmd(C_STRAIGHT); replan = 0; }
-      if (cmd == C_UTURN && expert.uturnDone()) { setCmd(C_STRAIGHT); replan = 0; }
+      if ((cmd == C_RIGHT || cmd == C_LEFT) && expert.turned) { setCmd(C_STRAIGHT); text = cmdPhrase(C_STRAIGHT); replan = 0; }
+      if (cmd == C_UTURN && expert.uturnDone()) { setCmd(C_STRAIGHT); text = cmdPhrase(C_STRAIGHT); replan = 0; }
       if ((replan -= DT) <= 0 && !expert.plan.empty()) {
         replan = 0.5f;
         int want = planner.command(city, expert.plan[0], expert.s, robot);
@@ -162,6 +172,17 @@ EMSCRIPTEN_KEEPALIVE void vd_render() {
     if (view == 1) chaseCamera(screen.cam, robot, chaseYaw);
     else { robotCamera(screen.cam, robot); chaseYaw = robot.h; }
     drawCityB(screen, city, view == 1 ? &robot : nullptr, 110);
+    // 右下にミニマップ（どこを歩いているか人が分かるように）
+    if (mini.W != MINI) mini.resize(MINI, MINI);
+    MapOpts o; o.robot = true; o.robotH = robot.h; o.trail = &trail;
+    if (goalMode) { o.route = &planner.route; o.goal = planner.goalPos; o.hasGoal = true; }
+    drawMapA(mini, city, robot.pos(), robot.h, miniPpm, MINI * 0.5f, MINI * 0.68f, o);
+    MINI_X = screen.W - MINI - 10; MINI_Y = screen.H - MINI - 10;
+    for (int y = -2; y < MINI + 2; y++)
+      for (int x = -2; x < MINI + 2; x++) {
+        uint32_t c = (x < 0 || y < 0 || x >= MINI || y >= MINI) ? 0xff1c1c1cu : mini.px[y * MINI + x];
+        screen.px[(MINI_Y + y) * screen.W + MINI_X + x] = c;
+      }
     eyes.captureB(city, robot, inB.data());
     for (int i = 0; i < B_W * B_H; i++) insetPx[i] = inB[i * 3] | (inB[i * 3 + 1] << 8) | (inB[i * 3 + 2] << 16) | 0xff000000u;
   }
