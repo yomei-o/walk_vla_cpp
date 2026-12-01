@@ -212,7 +212,7 @@ int main(int argc, char** argv) {
         int text = ph.empty() ? 0 : ph[e % ph.size()];
         ex.setCmd(city, c);
         float limit = k == C_STRAIGHT ? 40 : k == C_STOP ? 4 : k == C_UTURN ? 15 : k == N_CMD ? 600 : 200;
-        bool success = false, failed = false; float straightDist = 0; int relocs0 = 0;
+        bool success = false, failed = false; float straightDist = 0; int relocs0 = 0; Leg firstTurn;
         float replan = 0; V2 start = rb.pos(); bool first = true;
         if (!expert && k < N_CMD) { P.setText(phrases()[text].text); tok += P.cmdArgmax() == c; } else tok++;
         for (float t = 0; t < limit; t += dt) {
@@ -233,7 +233,12 @@ int main(int argc, char** argv) {
           if (!expert) { capture(rb); P.act(img.data(), rb.v, v, w); }
           rb.step(v, w, dt);
           if (offRoad(city, rb)) { failed = true; off++; break; }
-          if (k == C_RIGHT || k == C_LEFT) { if (ex.turned) { success = true; break; } }
+          if (k == C_RIGHT || k == C_LEFT) {
+            // 最初に決まった角で曲がったときだけ成功（曲がり損ねて次の角で曲がったのは失敗）
+            if (firstTurn.e < 0 && ex.turnLeg.e >= 0) firstTurn = ex.turnLeg;
+            if (ex.turned) { success = ex.turnLeg == firstTurn; break; }
+            if (firstTurn.e >= 0 && !(ex.turnLeg == firstTurn)) break;
+          }
           if (k == C_UTURN && ex.uturnDone()) {
             // 向きが変わったら（ブラウザ版と同じく）指示を「まっすぐ」に切り替え、5 m 戻れたら成功
             if (c != C_STRAIGHT) { c = C_STRAIGHT; if (!expert) P.setText(cmdPhrase(C_STRAIGHT)); }

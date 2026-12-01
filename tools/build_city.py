@@ -31,7 +31,13 @@ KIND = {"primary": "major", "primary_link": "major", "secondary": "major", "seco
         "cycleway": "foot", "steps": "foot"}
 
 ways = [e for e in d["elements"] if e["type"] == "way" and "geometry" in e]
-# ---- 歩ける道
+S, W, N, E = d.get("bbox", [35.7068, 139.8448, 35.7268, 139.8712])
+X0, Z1 = xy(S, W); X1, Z0 = xy(N, E)
+def inside(p, m=30): return X0 - m <= p[0] <= X1 + m and Z0 - m <= p[1] <= Z1 + m
+def plen(g): return sum(math.dist(g[i], g[i + 1]) for i in range(len(g) - 1))
+out = ["O %f %f" % (LAT0, LON0)]
+
+# ---- 道。見た目用（R: 全部の線）と、歩くためのグラフ（N/E）を分ける
 roads = []
 for w in ways:
     t = w.get("tags", {}); h = t.get("highway")
@@ -40,31 +46,69 @@ for w in ways:
     try:
         if "width" in t: width = max(2.0, min(30.0, float(t["width"].split()[0])))
     except ValueError: pass
-    roads.append((w["nodes"], [xy(g["lat"], g["lon"]) for g in w["geometry"]], KIND[h], width))
+    geo = [xy(g["lat"], g["lon"]) for g in w["geometry"]]
+    if not any(inside(p) for p in geo): continue
+    out.append("R %s %.1f %s" % (KIND[h], width, pts(geo)))
+    # 歩道・横断歩道として別に描かれた線は、歩くためのグラフには入れない（車道の線を歩く）
+    if t.get("footway") in ("sidewalk", "crossing") or t.get("sidewalk") == "separate" and h in ("footway", "path"): continue
+    roads.append((w["nodes"], geo, KIND[h], width))
 use = defaultdict(int)
 for nodes, _, _, _ in roads:
     for k, n in enumerate(nodes): use[n] += 2 if k in (0, len(nodes) - 1) else 1
 pos = {}
 for nodes, geo, _, _ in roads:
     for n, p in zip(nodes, geo): pos[n] = p
-# 節: 2 本以上の道が共有する点か端点。そこで道を切る
 edges = []
 for nodes, geo, kind, width in roads:
     cut = [0] + [k for k in range(1, len(nodes) - 1) if use[nodes[k]] >= 2] + [len(nodes) - 1]
     for a, b in zip(cut, cut[1:]):
-        if nodes[a] != nodes[b]: edges.append((nodes[a], nodes[b], kind, width, geo[a:b + 1]))
-# 範囲の外へ伸びた道は落とす（中点が範囲＋30 m の外）
-S, W, N, E = d.get("bbox", [35.7068, 139.8448, 35.7268, 139.8712])
-X0, Z1 = xy(S, W); X1, Z0 = xy(N, E)
-def inside(p, m=30): return X0 - m <= p[0] <= X1 + m and Z0 - m <= p[1] <= Z1 + m
+        if nodes[a] != nodes[b]: edges.append([nodes[a], nodes[b], kind, width, geo[a:b + 1]])
 edges = [e for e in edges if inside(e[4][len(e[4]) // 2])]
+# ---- 大通りの交差点をまとめる: 上り線と下り線、右折レーンなどで交差点の中に節がいくつもできるので、
+# 大通り・中くらいの道に面した節どうしを 25 m 未満の道でつないでいたら 1 つの交差点にする
+big = defaultdict(bool)
+for a, b, kind, w, g in edges:
+    if kind in ("major", "mid"): big[a] = big[b] = True
+par = {}
+def find(x):
+    while par.get(x, x) != x: x = par[x] = par.get(par[x], par[x])
+    return x
+internal = set()
+for i, (a, b, kind, w, g) in enumerate(edges):
+    if big[a] and big[b] and plen(g) < 25:
+        par[find(a)] = find(b); internal.add(i)
+members = defaultdict(list)
+for n in pos: members[find(n)].append(n)
+cpos = {r: (sum(pos[m][0] for m in ms) / len(ms), sum(pos[m][1] for m in ms) / len(ms)) for r, ms in members.items()}
+merged, seen_pair = [], {}
+for i, (a, b, kind, w, g) in enumerate(edges):
+    if i in internal: continue
+    A, B = find(a), find(b)
+    if A == B: continue
+    g = list(g)
+    if len(members[A]) > 1:  # 端をまとめた交差点の中心へ
+        while len(g) > 2 and math.dist(g[1], cpos[A]) < 10: g.pop(0)
+        g[0] = cpos[A]
+    if len(members[B]) > 1:
+        while len(g) > 2 and math.dist(g[-2], cpos[B]) < 10: g.pop()
+        g[-1] = cpos[B]
+    L = plen(g)
+    if L < 0.5: continue
+    key = (min(A, B), max(A, B))
+    dup = next((j for j in seen_pair.get(key, []) if abs(plen(merged[j][4]) - L) < 0.3 * L + 5), None)
+    if dup is not None:  # 上り線と下り線: 1 本にまとめる
+        merged[dup][3] = max(merged[dup][3], w); continue
+    seen_pair.setdefault(key, []).append(len(merged))
+    merged.append([A, B, kind, w, g])
+edges = merged
+pos = {r: cpos[r] for r in members}
 # いちばん大きくつながった塊だけ残す
 adj = defaultdict(list)
-for i, (a, b, *_ ) in enumerate(edges): adj[a].append(b); adj[b].append(a)
+for a, b, *_ in edges: adj[a].append(b); adj[b].append(a)
 seen, best = set(), []
-for s in adj:
-    if s in seen: continue
-    comp, st = [], [s]; seen.add(s)
+for s0 in adj:
+    if s0 in seen: continue
+    comp, st = [], [s0]; seen.add(s0)
     while st:
         u = st.pop(); comp.append(u)
         for v in adj[u]:
@@ -76,9 +120,9 @@ nid = {}
 for a, b, *_ in edges:
     for n in (a, b):
         if n not in nid: nid[n] = len(nid)
-out = ["O %f %f" % (LAT0, LON0)]
 for n, i in sorted(nid.items(), key=lambda kv: kv[1]): out.append("N %s %s" % (f1(pos[n][0]), f1(pos[n][1])))
 for a, b, kind, width, geo in edges: out.append("E %d %d %s %.1f %s" % (nid[a], nid[b], kind, width, pts(geo)))
+print("merged junctions:", sum(1 for ms in members.values() if len(ms) > 1), "internal edges:", len(internal))
 
 # ---- 建物
 def hval(s): return int(hashlib.md5(s.encode()).hexdigest()[:8], 16)
@@ -118,7 +162,10 @@ for w in ways:
     if k and len(g) >= 4 and g[0] == g[-1] and "building" not in t:
         out.append("A %s %s" % (k, pts(g[:-1]))); na += 1
     elif t.get("railway") in ("rail", "subway", "light_rail") and t.get("tunnel") != "yes":
-        out.append("L rail 3.5 %s" % pts(g)); nl += 1
+        # 高架・橋は持ち上げて描く（下を道がくぐれる）。盛り土は少し高く
+        lay = t.get("layer", "0")
+        kind = "railb" if t.get("bridge") in ("yes", "viaduct") or lay.lstrip("+").isdigit() and int(lay) >= 1 else                "raile" if t.get("embankment") == "yes" else "rail"
+        out.append("L %s 3.5 %s" % (kind, pts(g))); nl += 1
     elif t.get("waterway") in ("river", "canal", "stream", "drain", "ditch"):
         out.append("L river %.1f %s" % ({"river": 30, "canal": 12}.get(t["waterway"], 4), pts(g))); nl += 1
 for r in (e for e in d["elements"] if e["type"] == "relation"):

@@ -81,14 +81,14 @@ inline void drawMapA(Raster& R, const City& c, V2 center, float heading, float p
   // 道: 縁取り → 中身（太い順）
   for (int pass = 0; pass < 2; pass++)
     for (int k = RK_FOOT; k >= RK_MAJOR; k--)
-      for (auto& e : c.edge) {
-        if (e.kind != k || !M.visible(e.at(e.len * 0.5f), e.len * 0.5f + 20)) continue;
+      for (auto& e : c.rroad) {
+        if (e.kind != k || !M.visible(e.c, e.r)) continue;
         static const uint32_t fill[] = {0xf6cf6a, 0xfbe7a3, 0xffffff, 0xf3efe6};
         if (pass == 0) M.thick(e.pts, e.width + 1.2f, rgb(k == RK_FOOT ? 0xc9bfae : 0xb4aa98));
         else M.thick(e.pts, e.width, rgb(fill[k]));
       }
   for (auto& l : c.line)
-    if (l.kind == 0 && near(l.pts[0], 3000)) { M.thick(l.pts, 3.5f, rgb(0x6d6d6d)); M.thick(l.pts, 1.2f, rgb(0xf0f0f0), false); }
+    if (l.kind != 1 && near(l.pts[0], 3000)) { M.thick(l.pts, 3.5f, rgb(l.kind == 2 ? 0x55606b : 0x6d6d6d)); M.thick(l.pts, 1.2f, rgb(0xf0f0f0), false); }
   for (auto& b : c.bldg) if (M.visible(b.c, b.r)) M.poly(b.ring, b.tri, rgb(b.h > 12 ? 0xb9b0a3 : 0xcfc6b8));
   for (auto& p : c.poi) if (M.visible(p.p, 3)) { M.disc(p.p, 2.6f, rgb(0xffffff), 8); M.disc(p.p, 1.9f, rgb(poiColor(p.kind)), 8); }
   if (o.route) {
@@ -167,45 +167,53 @@ inline void drawCityB(Raster& R, const City& c, const Robot* robot, float range 
       if (l.kind == 1) {
         float w = l.width * 0.5f;
         R.quad({a.x + n.x * w, 0, a.z + n.z * w}, {b.x + n.x * w, 0, b.z + n.z * w}, {b.x - n.x * w, 0, b.z - n.z * w}, {a.x - n.x * w, 0, a.z - n.z * w}, hexc(0x6fa6cf), 1e-4f);
-      } else {
-        float w = 3.0f;
-        R.quad({a.x + n.x * w, 0, a.z + n.z * w}, {b.x + n.x * w, 0, b.z + n.z * w}, {b.x - n.x * w, 0, b.z - n.z * w}, {a.x - n.x * w, 0, a.z - n.z * w}, hexc(0x8b8278), 1e-4f);
-        for (float s : {-0.75f, 0.75f}) {  // レール
-          V2 q0 = a + n * s, q1 = b + n * s, m = n * 0.06f;
-          R.quad({q0.x + m.x, 0, q0.z + m.z}, {q1.x + m.x, 0, q1.z + m.z}, {q1.x - m.x, 0, q1.z - m.z}, {q0.x - m.x, 0, q0.z - m.z}, hexc(0x4a4a4a), 3e-4f);
+        continue;
+      }
+      // 線路: 0 地面, 2 高架・橋（桁と橋脚。下を道がくぐれる）, 3 盛り土
+      float y = l.kind == 2 ? 6.0f : l.kind == 3 ? 2.5f : 0.0f, w = 3.0f;
+      V2 mid = (a + b) * 0.5f; float L = len(b - a);
+      if (l.kind == 2) {
+        R.box(mid, d, L + 0.2f, 2 * w + 1.0f, y - 1.0f, y, hexc(0x9da3a8));          // 桁
+
+      } else if (l.kind == 3) {
+        for (float s : {-1.f, 1.f}) {  // 盛り土の斜面
+          V2 t0 = a + n * (s * w), t1 = b + n * (s * w), g0 = a + n * (s * (w + 3)), g1 = b + n * (s * (w + 3));
+          R.quad({t0.x, y, t0.z}, {t1.x, y, t1.z}, {g1.x, 0, g1.z}, {g0.x, 0, g0.z}, hexc(0x7d9a6a));
         }
+      }
+      R.quad({a.x + n.x * w, y + 0.01f, a.z + n.z * w}, {b.x + n.x * w, y + 0.01f, b.z + n.z * w}, {b.x - n.x * w, y + 0.01f, b.z - n.z * w}, {a.x - n.x * w, y + 0.01f, a.z - n.z * w}, hexc(0x8b8278), 1e-4f);
+      for (float s : {-0.75f, 0.75f}) {  // レール
+        V2 q0 = a + n * s, q1 = b + n * s, m = n * 0.06f;
+        R.quad({q0.x + m.x, y + 0.02f, q0.z + m.z}, {q1.x + m.x, y + 0.02f, q1.z + m.z}, {q1.x - m.x, y + 0.02f, q1.z - m.z}, {q0.x - m.x, y + 0.02f, q0.z - m.z}, hexc(0x4a4a4a), 3e-4f);
       }
     }
   }
-  // 道（交差点は丸く埋める）
+  for (V2 p : c.piers) if (seen(p, 2) && len(p - cp) < 90) R.box(p, {1, 0}, 1.4f, 1.4f, 0, 5.0f, hexc(0x8b9196));  // 橋脚
+  // 道（見た目用の全部の線。継ぎ目と交差点は頂点ごとの円で埋める）
   static const uint32_t roadCol[] = {0x5b5e63, 0x63666b, 0x6e7176, 0xa8a196};
-  for (int i = 0; i < (int)c.edge.size(); i++) {
-    const Edge& e = c.edge[i];
-    if (!seen(e.at(e.len * 0.5f), e.len * 0.5f + 5)) continue;
+  for (const RRoad& e : c.rroad) {
+    if (!seen(e.c, e.r)) continue;
     Col col = hexc(roadCol[e.kind]);
-    float zb = 2e-4f + 1e-5f * (3 - e.kind);
+    float zb = 2e-4f + 1e-5f * (3 - e.kind), hw = e.width * 0.5f;
     for (size_t k = 0; k + 1 < e.pts.size(); k++) {
       V2 a = e.pts[k], b = e.pts[k + 1];
       if (!seen(a, len(b - a) + e.width)) continue;
-      V2 d = unit(b - a), n = leftOf(d) * (e.width * 0.5f);
+      V2 d = unit(b - a), n = leftOf(d) * hw;
       R.quad({a.x + n.x, 0, a.z + n.z}, {b.x + n.x, 0, b.z + n.z}, {b.x - n.x, 0, b.z - n.z}, {a.x - n.x, 0, a.z - n.z}, col, zb);
-      if (e.kind <= RK_MID) {  // 大きい道は白い外側線
+      if (e.kind <= RK_MID) {
         for (float s : {-1.f, 1.f}) {
-          V2 o0 = leftOf(d) * (s * (e.width * 0.5f - 0.35f)), o1 = leftOf(d) * (s * (e.width * 0.5f - 0.5f));
+          V2 o0 = leftOf(d) * (s * (hw - 0.35f)), o1 = leftOf(d) * (s * (hw - 0.5f));
           R.quad({a.x + o0.x, 0, a.z + o0.z}, {b.x + o0.x, 0, b.z + o0.z}, {b.x + o1.x, 0, b.z + o1.z}, {a.x + o1.x, 0, a.z + o1.z}, hexc(0xe8e8e8), zb + 1e-4f);
         }
       }
     }
-  }
-  for (int n = 0; n < (int)c.node.size(); n++) {
-    V2 p = c.node[n];
-    if (!seen(p, 10) || c.adj[n].size() < 2) continue;
-    float r = 0; int kind = 3;
-    for (int e : c.adj[n]) { r = std::max(r, c.edge[e].width * 0.5f); kind = std::min(kind, c.edge[e].kind); }
-    Col col = hexc(roadCol[kind]);
-    for (int k = 0; k < 10; k++) {
-      float a0 = 2 * PI * k / 10, a1 = 2 * PI * (k + 1) / 10;
-      R.tri({p.x, 0, p.z}, {p.x + std::cos(a0) * r, 0, p.z + std::sin(a0) * r}, {p.x + std::cos(a1) * r, 0, p.z + std::sin(a1) * r}, col, 1.9e-4f);
+    for (size_t k = 0; k < e.pts.size(); k++) {
+      V2 p = e.pts[k];
+      if (!seen(p, hw) || len(p - cp) > 70) continue;
+      for (int q = 0; q < 8; q++) {
+        float a0 = 2 * PI * q / 8, a1 = 2 * PI * (q + 1) / 8;
+        R.tri({p.x, 0, p.z}, {p.x + std::cos(a0) * hw, 0, p.z + std::sin(a0) * hw}, {p.x + std::cos(a1) * hw, 0, p.z + std::sin(a1) * hw}, col, zb - 1e-5f);
+      }
     }
   }
   // 建物

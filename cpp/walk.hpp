@@ -111,6 +111,8 @@ struct Expert {
     float ss, d; int e = c.nearestEdge(r.pos(), ss, d);
     if (e < 0) return;
     if (!plan.empty()) relocs++;
+    // 曲がる角を決めたのに曲がらずに外れたら、そこから見た「次の角」を数え直す
+    if ((cmd == C_RIGHT || cmd == C_LEFT) && !turned) turnLeg = Leg{};
     Leg l{e, true};
     if (dot(c.edge[e].tangent(ss), r.fwd()) < 0) { l.fwd = false; ss = c.edge[e].len - ss; }
     plan.assign(1, l); s = ss; planCmd = -1; stopAtEnd = false;

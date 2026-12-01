@@ -53,7 +53,8 @@ struct Edge {
 
 struct Building { float h; std::vector<V2> ring; std::vector<int> tri; V2 c; float r; };
 struct Area { int kind; std::vector<V2> ring; std::vector<int> tri; };
-struct Line { int kind; float width; std::vector<V2> pts; };  // kind 0 = rail, 1 = river
+struct Line { int kind; float width; std::vector<V2> pts; };  // kind 0 = 線路（地面）, 1 = 川, 2 = 線路（高架・橋）, 3 = 線路（盛り土）
+struct RRoad { int kind; float width; std::vector<V2> pts; V2 c; float r; };  // 見た目用の道（歩道・横断歩道も含む全部の線）
 struct Poi { int kind; V2 p; std::string name; int node = -1; };
 
 // 単純な多角形の耳切り三角形分割（自己交差していたら扇形でごまかす）
@@ -99,6 +100,8 @@ struct City {
   std::vector<Building> bldg;
   std::vector<Area> area;
   std::vector<Line> line;
+  std::vector<RRoad> rroad;
+  std::vector<V2> piers;  // 高架の橋脚（道の上には立てない）
   std::vector<Poi> poi;
   float minx = 1e9f, maxx = -1e9f, minz = 1e9f, maxz = -1e9f;
   // 格子（建物と道の近く探し）
@@ -147,8 +150,15 @@ struct City {
         a.ring = parsePts(is); if (a.ring.size() < 3) continue;
         a.tri = triangulate(a.ring); area.push_back(std::move(a));
       } else if (t == "L") {
-        std::string k; Line l; is >> k >> l.width; l.kind = k == "rail" ? 0 : 1; l.pts = parsePts(is);
+        std::string k; Line l; is >> k >> l.width; l.kind = k == "rail" ? 0 : k == "river" ? 1 : k == "railb" ? 2 : 3; l.pts = parsePts(is);
         if (l.pts.size() >= 2) line.push_back(std::move(l));
+      } else if (t == "R") {
+        RRoad rr; std::string k; is >> k >> rr.width; rr.kind = rk.count(k) ? rk.at(k) : RK_MINOR; rr.pts = parsePts(is);
+        if (rr.pts.size() < 2) continue;
+        V2 lo = rr.pts[0], hi = rr.pts[0];
+        for (auto& p : rr.pts) { lo = {std::min(lo.x, p.x), std::min(lo.z, p.z)}; hi = {std::max(hi.x, p.x), std::max(hi.z, p.z)}; }
+        rr.c = (lo + hi) * 0.5f; rr.r = len(hi - lo) * 0.5f + rr.width;
+        rroad.push_back(std::move(rr));
       } else if (t == "P") {
         std::string k; Poi p; is >> k >> p.p.x >> p.p.z; std::getline(is, p.name);
         while (!p.name.empty() && p.name[0] == ' ') p.name.erase(0, 1);
@@ -166,6 +176,21 @@ struct City {
     for (auto& p : node) { minx = std::min(minx, p.x); maxx = std::max(maxx, p.x); minz = std::min(minz, p.z); maxz = std::max(maxz, p.z); }
     buildGrid();
     for (auto& p : poi) p.node = nearestNode(p.p);
+    for (auto& l : line) {
+      if (l.kind != 2) continue;
+      for (size_t i = 0; i + 1 < l.pts.size(); i++) {
+        V2 a = l.pts[i], b = l.pts[i + 1]; V2 d = unit(b - a); float L = len(b - a);
+        for (float s = 0; s < L; s += 14) {
+          V2 p = a + d * s; bool onRoad = false;
+          for (const RRoad& r : rroad) {
+            if (len(r.c - p) > r.r + 3) continue;
+            for (size_t k = 0; k + 1 < r.pts.size() && !onRoad; k++) { float t; if (segDist(p, r.pts[k], r.pts[k + 1], t) < r.width * 0.5f + 1.5f) onRoad = true; }
+            if (onRoad) break;
+          }
+          if (!onRoad) piers.push_back(p);
+        }
+      }
+    }
     return true;
   }
   void cellOf(V2 p, int& cx, int& cz) const {
