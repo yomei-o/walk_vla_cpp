@@ -68,7 +68,7 @@
   <aside>
     <div class="panel">
       <h2>表示</h2>
-      <div class="seg" id="views"><button data-v="0" class="on">A 地図</button><button data-v="1">B 後ろから</button><button data-v="2">B 目線</button></div>
+      <div class="seg" id="views"><button data-v="0">A 地図</button><button data-v="1" class="on">B 後ろから</button><button data-v="2">B 目線</button></div>
       <div class="row" id="zoomrow"><span id="zoomlabel" style="color:var(--dim);font-size:13px">地図の拡大</span><button id="zin">＋</button><button id="zout">－</button></div>
     </div>
     <div class="panel">
@@ -112,7 +112,7 @@ createWalk().then(M => {
     const c = $("inset"); if (v === 0) { c.width = 64; c.height = 64; c.style.width = "128px"; c.style.height = "128px"; } else { c.width = 128; c.height = 64; c.style.width = "256px"; c.style.height = "128px"; } });
   seg("drivers", "d", d => M._vd_set_driver(d));
   seg("speeds", "s", s => speed = s);
-  $("views").children[0].click();
+  $("views").children[1].click();  // 最初は B 後ろから
   $("zin").onclick = () => M._vd_zoom(1.4); $("zout").onclick = () => M._vd_zoom(1 / 1.4);
   $("reset").onclick = () => M._vd_reset();
   const send = t => { $("cmd").value = t; withStr(t, p => M._vd_set_text(p)); $("poi").value = ""; };

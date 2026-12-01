@@ -23,7 +23,7 @@ Raster screen, inset;
 Eyes eyes;
 std::vector<uint8_t> inA(A_W* A_H * 3), inB(B_W* B_H * 3);
 std::vector<uint32_t> insetPx(B_W* B_H);
-int driver = 1, view = 0, keys = 0, cmd = C_STRAIGHT;
+int driver = 1, view = 1, keys = 0, cmd = C_STRAIGHT;
 bool goalMode = false;
 std::string text = "まっすぐ進んで", status;
 float chaseYaw = 0, replan = 0, mapPpm = 2.5f, lastV = 0, lastW = 0, doneTimer = 0;
